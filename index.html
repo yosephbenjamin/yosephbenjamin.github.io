@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paint Trail</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #fff;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    cursor: none;
+    font-family: 'Instrument Serif', serif;
+  }
+
+  /* Paint canvas - behind everything */
+  #paintCanvas {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  /* Each page is a full-viewport slide */
+  .page-slide {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+    will-change: transform;
+  }
+
+  .page-slide.center { transform: translateY(0); }
+  .page-slide.above { transform: translateY(-100%); }
+  .page-slide.below { transform: translateY(100%); }
+
+  .page-slide h1 {
+    font-family: 'Instrument Serif', serif;
+    font-size: clamp(2rem, 6vw, 5rem);
+    color: #e8e4e0;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    user-select: none;
+  }
+
+  .page-slide p {
+    font-family: 'Instrument Serif', serif;
+    font-size: clamp(0.9rem, 1.5vw, 1.2rem);
+    color: #d5d0cb;
+    margin-top: 0.8rem;
+    font-style: italic;
+    user-select: none;
+  }
+
+  .page-slide .nav-btn {
+    position: absolute;
+    bottom: 3rem;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Instrument Serif', serif;
+    font-size: 1.1rem;
+    color: #c0392b;
+    background: transparent;
+    border: 1px solid #c0392b;
+    padding: 0.7rem 2.2rem;
+    cursor: none;
+    letter-spacing: 0.04em;
+    pointer-events: auto;
+    transition: background 0.3s ease, color 0.3s ease, transform 0.3s ease;
+    z-index: 6;
+  }
+
+  .page-slide .nav-btn:hover {
+    background: #c0392b;
+    color: #fff;
+    transform: translateX(-50%) scale(1.04);
+  }
+
+  .page-slide.above .nav-btn,
+  .page-slide.below .nav-btn {
+    pointer-events: none;
+  }
+
+  /* Scratch card */
+  .scratch-wrapper {
+    position: relative;
+    display: inline-block;
+    pointer-events: auto;
+    z-index: 5;
+  }
+
+  .scratch-text {
+    padding: 2rem 3.5rem;
+    text-align: center;
+  }
+
+  .scratch-text h1 {
+    color: #c0392b;
+  }
+
+  .scratch-text p {
+    color: #999;
+  }
+
+  #scratchCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    border-radius: 12px;
+    cursor: none;
+    pointer-events: auto;
+    z-index: 6;
+  }
+
+  .scratch-hint {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-family: 'Instrument Serif', serif;
+    font-size: clamp(0.9rem, 1.5vw, 1.1rem);
+    color: rgba(255,255,255,0.7);
+    font-style: italic;
+    user-select: none;
+    pointer-events: none;
+    letter-spacing: 0.05em;
+    transition: opacity 0.4s ease;
+    z-index: 7;
+  }
+
+  .scratch-hint.hidden { opacity: 0; }
+
+  .custom-cursor {
+    position: fixed;
+    pointer-events: none;
+    z-index: 100;
+    transform: translate(-2px, -2px);
+  }
+
+  .cursor-dot {
+    width: 8px;
+    height: 8px;
+    background: #c0392b;
+    border-radius: 50%;
+    box-shadow: 0 0 6px rgba(192, 57, 43, 0.4);
+  }
+</style>
+</head>
+<body>
+
+<!-- Home Page -->
+<div class="page-slide center" id="homePage">
+  <div class="scratch-wrapper" id="scratchWrapper">
+    <div class="scratch-text">
+      <h1>Yoseph Benjamin</h1>
+      <p>Aalto student</p>
+    </div>
+    <canvas id="scratchCanvas"></canvas>
+    <div class="scratch-hint" id="scratchHint">scratch to reveal</div>
+  </div>
+  <button class="nav-btn" id="aboutBtn">About Me</button>
+</div>
+
+<!-- Portfolio Page -->
+<div class="page-slide below" id="portfolioPage">
+  <h1>My Portfolio</h1>
+  <p>a collection of works</p>
+  <button class="nav-btn" id="homeBtn">Home</button>
+</div>
+
+<canvas id="paintCanvas"></canvas>
+
+<div class="custom-cursor" id="cursor">
+  <div class="cursor-dot"></div>
+</div>
+
+<script>
+  const paintCanvas = document.getElementById('paintCanvas');
+  const paintCtx = paintCanvas.getContext('2d');
+  const cursor = document.getElementById('cursor');
+  const homePage = document.getElementById('homePage');
+  const portfolioPage = document.getElementById('portfolioPage');
+  const aboutBtn = document.getElementById('aboutBtn');
+  const homeBtn = document.getElementById('homeBtn');
+  const scratchCanvas = document.getElementById('scratchCanvas');
+  const scratchCtx = scratchCanvas.getContext('2d');
+  const scratchWrapper = document.getElementById('scratchWrapper');
+  const scratchHint = document.getElementById('scratchHint');
+
+  // ── PAGE NAVIGATION ──
+  let transitioning = false;
+
+  aboutBtn.addEventListener('click', () => {
+    if (transitioning) return;
+    transitioning = true;
+    homePage.classList.remove('center');
+    homePage.classList.add('above');
+    portfolioPage.classList.remove('below');
+    portfolioPage.classList.add('center');
+    setTimeout(() => { transitioning = false; }, 850);
+  });
+
+  homeBtn.addEventListener('click', () => {
+    if (transitioning) return;
+    transitioning = true;
+    portfolioPage.classList.remove('center');
+    portfolioPage.classList.add('above');
+    homePage.classList.remove('above');
+    homePage.classList.add('below');
+    void homePage.offsetHeight;
+    requestAnimationFrame(() => {
+      homePage.classList.remove('below');
+      homePage.classList.add('center');
+    });
+    setTimeout(() => {
+      portfolioPage.classList.remove('above');
+      portfolioPage.classList.add('below');
+      transitioning = false;
+      resetScratchCard();
+    }, 850);
+  });
+
+  // ── SCRATCH CARD ──
+  let scratchReady = false;
+  let isScratching = false;
+  let scratchRevealed = false;
+
+  function initScratchCard() {
+    const rect = scratchWrapper.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const sdpr = window.devicePixelRatio || 1;
+    scratchCanvas.width = Math.round(rect.width * sdpr);
+    scratchCanvas.height = Math.round(rect.height * sdpr);
+    scratchCtx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+
+    // Silver gradient
+    const grd = scratchCtx.createLinearGradient(0, 0, rect.width, rect.height);
+    grd.addColorStop(0, '#c8c8c8');
+    grd.addColorStop(0.3, '#d9d9d9');
+    grd.addColorStop(0.5, '#b8b8b8');
+    grd.addColorStop(0.7, '#d4d4d4');
+    grd.addColorStop(1, '#c0c0c0');
+    scratchCtx.fillStyle = grd;
+
+    // Rounded rect
+    const r = 12;
+    scratchCtx.beginPath();
+    scratchCtx.moveTo(r, 0);
+    scratchCtx.lineTo(rect.width - r, 0);
+    scratchCtx.quadraticCurveTo(rect.width, 0, rect.width, r);
+    scratchCtx.lineTo(rect.width, rect.height - r);
+    scratchCtx.quadraticCurveTo(rect.width, rect.height, rect.width - r, rect.height);
+    scratchCtx.lineTo(r, rect.height);
+    scratchCtx.quadraticCurveTo(0, rect.height, 0, rect.height - r);
+    scratchCtx.lineTo(0, r);
+    scratchCtx.quadraticCurveTo(0, 0, r, 0);
+    scratchCtx.closePath();
+    scratchCtx.fill();
+
+    // Noise texture
+    for (let i = 0; i < 6000; i++) {
+      const nx = Math.random() * rect.width;
+      const ny = Math.random() * rect.height;
+      const b = 150 + Math.random() * 60;
+      scratchCtx.fillStyle = `rgba(${b},${b},${b},0.3)`;
+      scratchCtx.fillRect(nx, ny, 1, 1);
+    }
+
+    scratchCtx.globalCompositeOperation = 'destination-out';
+    scratchReady = true;
+    scratchRevealed = false;
+    scratchHint.classList.remove('hidden');
+  }
+
+  function resetScratchCard() {
+    scratchCtx.globalCompositeOperation = 'source-over';
+    scratchCanvas.style.transition = 'none';
+    scratchCanvas.style.opacity = '1';
+    initScratchCard();
+  }
+
+  function scratchAt(clientX, clientY) {
+    if (!scratchReady || scratchRevealed) return;
+    scratchHint.classList.add('hidden');
+    const rect = scratchCanvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    scratchCtx.beginPath();
+    scratchCtx.arc(sx, sy, 24, 0, Math.PI * 2);
+    scratchCtx.fill();
+    checkReveal();
+  }
+
+  let checkCounter = 0;
+  function checkReveal() {
+    checkCounter++;
+    if (checkCounter % 5 !== 0) return; // only check every 5th stroke for perf
+    const w = scratchCanvas.width;
+    const h = scratchCanvas.height;
+    const imageData = scratchCtx.getImageData(0, 0, w, h);
+    const pixels = imageData.data;
+    let transparent = 0;
+    const step = 64; // sample sparsely
+    for (let i = 3; i < pixels.length; i += step) {
+      if (pixels[i] === 0) transparent++;
+    }
+    const sampled = Math.ceil(pixels.length / step);
+    if (transparent / sampled > 0.4) {
+      scratchRevealed = true;
+      scratchCanvas.style.transition = 'opacity 0.5s ease';
+      scratchCanvas.style.opacity = '0';
+    }
+  }
+
+  // Scratch events directly on the scratch canvas
+  scratchCanvas.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    isScratching = true;
+    scratchAt(e.clientX, e.clientY);
+  });
+
+  scratchCanvas.addEventListener('mousemove', (e) => {
+    if (isScratching) {
+      e.preventDefault();
+      scratchAt(e.clientX, e.clientY);
+    }
+  });
+
+  document.addEventListener('mouseup', () => { isScratching = false; });
+  scratchCanvas.addEventListener('mouseleave', () => { isScratching = false; });
+
+  // Init scratch card
+  setTimeout(initScratchCard, 200);
+  window.addEventListener('resize', () => {
+    if (!scratchRevealed) resetScratchCard();
+  });
+
+  // ── PAINT CANVAS ──
+  let dpr = window.devicePixelRatio || 1;
+  let pw, ph;
+
+  function resizePaint() {
+    dpr = window.devicePixelRatio || 1;
+    pw = window.innerWidth;
+    ph = window.innerHeight;
+    paintCanvas.width = pw * dpr;
+    paintCanvas.height = ph * dpr;
+    paintCanvas.style.width = pw + 'px';
+    paintCanvas.style.height = ph + 'px';
+    paintCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resizePaint();
+  window.addEventListener('resize', resizePaint);
+
+  const strokes = [];
+  let lastX = null, lastY = null;
+  let isOnScreen = true;
+  const FADE_DURATION = 500;
+  const BRUSH_SIZE_MIN = 3;
+  const BRUSH_SIZE_MAX = 14;
+  let lastTime = 0;
+
+  // Cursor + paint on document mousemove
+  document.addEventListener('mousemove', (e) => {
+    cursor.style.left = e.clientX + 'px';
+    cursor.style.top = e.clientY + 'px';
+
+    // Don't paint over interactive elements
+    if (e.target.closest('.scratch-wrapper') || e.target.closest('.nav-btn')) {
+      lastX = null;
+      lastY = null;
+      return;
+    }
+
+    const x = e.clientX;
+    const y = e.clientY;
+
+    if (lastX === null) {
+      lastX = x;
+      lastY = y;
+      return;
+    }
+
+    const now = performance.now();
+    const dx = x - lastX;
+    const dy = y - lastY;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const speed = dist / Math.max(1, now - lastTime);
+    const size = Math.max(BRUSH_SIZE_MIN, BRUSH_SIZE_MAX - speed * 4);
+
+    if (dist > 1) {
+      const steps = Math.max(1, Math.floor(dist / 2));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const ppx = lastX + dx * t;
+        const ppy = lastY + dy * t;
+        const scatter = size * 0.3;
+        const jitter = () => (Math.random() - 0.5) * scatter;
+        strokes.push({ x: ppx + jitter(), y: ppy + jitter(), size: size * (0.7 + Math.random() * 0.6), time: now, opacity: 1 });
+        for (let b = 0; b < 2; b++) {
+          strokes.push({ x: ppx + (Math.random() - 0.5) * size * 1.2, y: ppy + (Math.random() - 0.5) * size * 1.2, size: size * (0.2 + Math.random() * 0.3), time: now, opacity: 0.6 + Math.random() * 0.4 });
+        }
+      }
+    }
+
+    lastX = x;
+    lastY = y;
+    lastTime = now;
+  });
+
+  document.addEventListener('mouseleave', () => {
+    cursor.style.left = '-20px';
+    cursor.style.top = '-20px';
+    lastX = null;
+    lastY = null;
+  });
+
+  function draw() {
+    const now = performance.now();
+    paintCtx.clearRect(0, 0, pw, ph);
+    while (strokes.length > 0 && now - strokes[0].time > FADE_DURATION) strokes.shift();
+    for (let i = 0; i < strokes.length; i++) {
+      const s = strokes[i];
+      const age = now - s.time;
+      const fade = 1 - (age / FADE_DURATION);
+      if (fade <= 0) continue;
+      const alpha = fade * s.opacity;
+      paintCtx.beginPath();
+      paintCtx.arc(s.x, s.y, s.size / 2, 0, Math.PI * 2);
+      const hue = Math.sin(s.x * 0.01) * 5;
+      paintCtx.fillStyle = `hsla(${hue}, 72%, 44%, ${alpha})`;
+      paintCtx.fill();
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>
